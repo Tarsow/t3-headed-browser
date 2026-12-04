@@ -53,6 +53,19 @@ esac
 EOF
 chmod 755 "$browser"
 
+# A fake xdpyinfo, first on PATH, so the shim's display check never reaches a
+# real X server. It answers unless $work/frozen exists; then it hangs, like a
+# display held by another client's server grab.
+mkdir -p "$work/bin"
+cat >"$work/bin/xdpyinfo" <<EOF
+#!/bin/bash
+echo "XDPYINFO \$*" >>"$log"
+[ -e "$work/frozen" ] && exec sleep 30
+exit 0
+EOF
+chmod 755 "$work/bin/xdpyinfo"
+export PATH="$work/bin:$PATH"
+
 x11_up() { mkdir -p "$work/x11"; python3 -c "import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])" "$work/x11/X99"; }
 x11_down() { rm -f "$work/x11/X99"; }
 run_shim() { : >"$log"; "$shell" "$@"; }
@@ -93,6 +106,15 @@ check "another display's XAUTHORITY is replaced with ~/.Xauthority" '[ "$(cat "$
 
 DISPLAY=:99 XAUTHORITY="$work/xvfb-xauthority" run_shim --no-startup-window --headless
 check "XAUTHORITY for the configured display is kept" '[ "$(cat "$work/xauthority")" = "$work/xvfb-xauthority" ]'
+
+touch "$work/frozen"
+start=$SECONDS
+out=$(T3_HEADED_BROWSER_DISPLAY_TIMEOUT=1 run_shim --headless --no-startup-window 2>&1)
+status=$?
+rm -f "$work/frozen"
+check "a display that doesn't answer fails the launch" '[ "$status" = 1 ] && ! grep -q "^BROWSER" "$log"'
+check "the failure says why, quickly" '[[ $out == *"display :99 did not answer within 1s"* ]] && [ $((SECONDS - start)) -lt 10 ]'
+check "the display check asks the configured display" 'grep -qx "XDPYINFO -display :99" "$log"'
 
 T3_HEADED_BROWSER_DISPLAY=:42 run_shim --headless --no-startup-window
 check "missing display falls back to the original shell" 'grep -qx "REAL --headless --no-startup-window" "$log"'
