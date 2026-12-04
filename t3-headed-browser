@@ -11,7 +11,7 @@
 # https://github.com/Tarsow/t3-headed-browser
 set -euo pipefail
 
-version=0.1.1
+version=0.1.2
 t3_home="${T3CODE_HOME:-$HOME/.t3}"
 root="$t3_home/tools/chrome-headless-shell"
 config="${XDG_CONFIG_HOME:-$HOME/.config}/t3-headed-browser/config"
@@ -126,6 +126,45 @@ if [ "${DISPLAY:-}" != "$display" ] || [ -z "${XAUTHORITY:-}" ]; then
   XAUTHORITY="$HOME/.Xauthority"
 fi
 export DISPLAY="$display" XAUTHORITY
+# A display can accept connections and still answer nothing, for example while
+# another client holds a server grab: ImageMagick's import, run without
+# -window, grabs the display until someone clicks. The browser would then hang
+# at startup, and T3 waits minutes before giving up on the tab. Ask the display
+# a question first, when an X tool is installed, and fail at once with the
+# clients that could hold it.
+x_clients() {
+  local server inodes
+  command -v ss >/dev/null || return 0
+  server=$(ss -xlpn 2>/dev/null | awk -v s="$x11/X${display#:}" '$5 == s' | grep -o 'pid=[0-9]*' | head -n 1)
+  server=${server#pid=}
+  [ -n "$server" ] || return 0
+  inodes=$(find "/proc/$server/fd" -maxdepth 1 -lname 'socket:*' -printf '%l\n' 2>/dev/null | tr -dc '0-9\n')
+  [ -n "$inodes" ] || return 0
+  ss -xpn 2>/dev/null | awk -v ids="$inodes" -v server="pid=$server," '
+    BEGIN { n = split(ids, list, "\n"); for (i = 1; i <= n; i++) if (list[i] != "") want[list[i]] = 1 }
+    ($8 in want) && index($0, server) == 0' | grep -o 'pid=[0-9]*' | sort -u | while read -r client; do
+    ps -o pid=,etime=,args= -p "${client#pid=}" 2>/dev/null
+  done
+}
+timeout=${T3_HEADED_BROWSER_DISPLAY_TIMEOUT:-5}
+probe=()
+if command -v xdpyinfo >/dev/null; then
+  probe=(xdpyinfo -display "$display")
+elif command -v xset >/dev/null; then
+  probe=(xset -display "$display" q)
+fi
+if [ "${#probe[@]}" -gt 0 ] && ! timeout "$timeout" "${probe[@]}" >/dev/null 2>&1; then
+  {
+    echo "t3-headed-browser: display $display did not answer within ${timeout}s."
+    echo "Another X client may hold a server grab, such as ImageMagick's import waiting for a click."
+    clients=$(x_clients)
+    if [ -n "$clients" ]; then
+      echo "Clients connected to $display (PID, running for, command):"
+      echo "$clients"
+    fi
+  } >&2
+  exit 1
+fi
 if [ -n "$windowless" ] || [ -z "$profile" ]; then
   exec "$browser" "${args[@]}"
 fi

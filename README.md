@@ -14,6 +14,7 @@ Upstream report: [pingdotgg/t3code#20867](https://github.com/pingdotgg/t3code/is
 - A full Chromium-based browser installed on the server: Google Chrome, Chromium, Brave or Microsoft Edge.
 - An X display that the T3 service user can reach. A headless server can use Xvfb; see [`systemd/t3-xvfb.service`](systemd/t3-xvfb.service).
 - bash, coreutils, awk and procps. systemd is optional; it re-applies the shim after T3 updates.
+- Optional: `xdpyinfo` or `xset` (Debian and Ubuntu: `x11-utils` or `x11-xserver-utils`). With one of them, the shim checks that the display answers before it starts the browser, and fails fast with the cause when another client holds the display.
 
 ## Install
 
